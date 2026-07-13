@@ -1,0 +1,38 @@
+# ── OS / editor ────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# ── Claude Code local config ───────────────────────────────
+.claude/
+
+# ── Python (backend) ───────────────────────────────────────
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+*.log
+
+# ── Node / frontend ─────────────────────────────────────────
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+npm-debug.log*
+
+# ── Model weights & sample data ─────────────────────────────
+# These are large binaries (the SwinUNETR checkpoint alone is ~256MB,
+# over GitHub's 100MB per-file limit) and don't belong in git history.
+# Distribute them separately (release asset, cloud storage, Git LFS, or
+# a download script) and document the setup step in README instead.
+backend/weights/
+backend/sample_data/
+
+# ── Runtime / scratch ────────────────────────────────────────
+*.tmp
+.tmp/

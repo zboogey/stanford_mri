@@ -1,0 +1,26 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/weights:/app/weights
+      - ./backend/sample_data:/app/sample_data
+    environment:
+      - WEIGHTS_DIR=/app/weights
+      - SAMPLE_DATA_DIR=/app/sample_data
+      - TMP_DIR=/tmp/mri_toolkit
+      - MRI_TOOLKIT_DEVICE=cpu
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/index.html:/app/index.html
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    depends_on:
+      - backend

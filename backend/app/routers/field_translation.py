@@ -1,0 +1,80 @@
+from typing import List
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+
+from app.models.field_translation import service
+from app.schemas.field_translation import (
+    CheckpointInfo,
+    TranslateRequest,
+    TranslateResponse,
+    TranslationStats,
+    VolumeInfo,
+)
+from app.utils.nifti import array_to_png_base64, get_slice, load_nifti, num_slices
+from app.utils.uploads import nifti_suffix, save_upload_to_tmp
+from app.utils.volume_store import volume_store
+
+router = APIRouter(prefix="/api/field-translation", tags=["field-translation"])
+
+
+@router.get("/checkpoints", response_model=List[CheckpointInfo], summary="List available checkpoints")
+def list_checkpoints():
+    """List field-translation checkpoints bundled with the service.
+
+    All checkpoints currently ship as untrained 2MB placeholder files
+    (`placeholder: true`) — inference will run with randomly-initialized
+    weights until real trained weights are dropped in.
+    """
+    return service.list_checkpoints()
+
+
+@router.post("/volume", response_model=VolumeInfo, summary="Upload a NIfTI volume")
+async def upload_volume(file: UploadFile = File(...)):
+    """Upload a `.nii`/`.nii.gz` volume. Returns a `volume_id` to use with `/translate`."""
+    path = save_upload_to_tmp(file, nifti_suffix(file.filename or "upload.nii"))
+    try:
+        volume = load_nifti(path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read NIfTI file: {exc}") from exc
+    finally:
+        path.unlink(missing_ok=True)
+
+    volume_id = volume_store.put(volume)
+    return VolumeInfo(volume_id=volume_id, shape=list(volume.shape), num_slices=num_slices(volume))
+
+
+@router.post("/demo-volume", response_model=VolumeInfo, summary="Generate a synthetic demo brain slice")
+def generate_demo_volume():
+    """Generate the synthetic 256x256 brain phantom used for demoing without an upload."""
+    volume = service.generate_synthetic_brain_slice()
+    volume_id = volume_store.put(volume)
+    return VolumeInfo(volume_id=volume_id, shape=list(volume.shape), num_slices=1)
+
+
+@router.post("/translate", response_model=TranslateResponse, summary="Translate a slice between field strengths")
+def translate(req: TranslateRequest):
+    """Translate a single axial slice from `field_in` to `field_out` using the given checkpoint."""
+    volume = volume_store.get(req.volume_id)
+    if volume is None:
+        raise HTTPException(status_code=404, detail="Volume not found or expired, re-upload it")
+
+    if req.slice_index >= num_slices(volume):
+        raise HTTPException(status_code=400, detail=f"slice_index out of range (0..{num_slices(volume) - 1})")
+
+    try:
+        result = service.translate_slice(
+            get_slice(volume, req.slice_index),
+            field_in=req.field_in,
+            field_out=req.field_out,
+            checkpoint_name=req.checkpoint,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return TranslateResponse(
+        input_png=array_to_png_base64(result["input"], cmap="gray", normalize=False),
+        output_png=array_to_png_base64(result["output"], cmap="gray", normalize=False),
+        diff_png=array_to_png_base64(result["diff"], cmap="hot", normalize=True),
+        stats=TranslationStats(**result["stats"]),
+        checkpoint_status=result["checkpoint_status"],
+    )

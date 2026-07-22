@@ -24,6 +24,7 @@ frontend/node_modules/
 frontend/dist/
 frontend/.env.local
 npm-debug.log*
+*.tsbuildinfo
 
 # ── Model weights & sample data ─────────────────────────────
 # These are large binaries (the SwinUNETR checkpoint alone is ~256MB,

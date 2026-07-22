@@ -1,28 +1,45 @@
 """Field translation inference service.
 
 Ported from 3T-11T-1/app.py (load_best_model / generate_synthetic_brain_slice)
-with the Streamlit UI stripped out. The encoder is always built from scratch
-("none"), matching what app.py actually runs at inference time (it
-deliberately avoids the medicalnet backbone path).
+with the Streamlit UI stripped out.
 """
 import threading
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import torch
+from safetensors import safe_open
 from safetensors.torch import load_file
 
-from app.core.config import DEVICE, FIELD_TRANSLATION_WEIGHTS_DIR, PLACEHOLDER_CHECKPOINT_SIZE
+from app.core.config import DEVICE, FIELD_TRANSLATION_WEIGHTS_DIR
 from app.models.field_translation.attention_unet import FieldConditionedAttentionUNet
 from app.utils.nifti import normalize_minmax
 
 FIELD_NAMES = {0: "3T", 1: "7T", 2: "11.7T"}
-DEFAULT_CHECKPOINT = "joint_norm"
+DEFAULT_CHECKPOINT = "enhancement"
+
+# Encoder architecture each bundled checkpoint was actually trained with
+# (from the original training configs — supervised_3t7t.yaml,
+# joint_norm_medicalnet.yaml, ablation_medicalnet_v2/unfrozen.yaml). This
+# must match at load time: loading a "medicalnet" (ResNet-18 backbone)
+# checkpoint into a "none" (scratch ConvBlock) model silently mismatches
+# every backbone key. Only stage1_3t7t was trained from scratch.
+# "enhancement" is a real, verified-working medicalnet checkpoint (epoch 46,
+# val_ssim 0.553, val_psnr 17.32 — the best of the bunch) provided later.
+CHECKPOINT_ENCODER = {
+    "joint_norm": "medicalnet",
+    "stage1_3t7t": "none",
+    "stage1_mednet": "medicalnet",
+    "v2_medicalnet": "medicalnet",
+    "v2_medicalnet_unfrozen": "medicalnet",
+    "enhancement": "medicalnet",
+}
 
 _device = torch.device(DEVICE)
 _lock = threading.Lock()
-_model_cache: dict[str, FieldConditionedAttentionUNet] = {}
+# checkpoint_name -> (model, loaded_ok) — loaded_ok is the real outcome of
+# load_state_dict for that checkpoint, not a filesize guess.
+_model_cache: dict[str, tuple[FieldConditionedAttentionUNet, bool]] = {}
 
 
 def to_minus1_1(x: torch.Tensor) -> torch.Tensor:
@@ -33,19 +50,22 @@ def to_0_1(x: torch.Tensor) -> torch.Tensor:
     return ((x + 1) / 2).clamp(0, 1)
 
 
-def is_placeholder(checkpoint_dir: Path) -> bool:
-    """A checkpoint dir is a placeholder if every model/state file is exactly
-    2,097,152 bytes (2MB) — the dummy size shipped in the original repo,
-    which app.py itself detects and warns about.
+def _checkpoint_parses(checkpoint_dir: Path) -> bool:
+    """Whether model_best.safetensors can actually be parsed.
+
+    Catches files truncated/corrupted in transfer regardless of their byte
+    size (the previous heuristic just checked for an exact 2MB placeholder
+    size, which missed any other kind of corruption).
     """
-    model_files = [
-        f
-        for f in checkpoint_dir.iterdir()
-        if f.suffix in (".safetensors", ".pt") and (f.stem.startswith("model_") or f.stem.startswith("state_"))
-    ]
-    if not model_files:
+    path = checkpoint_dir / "model_best.safetensors"
+    if not path.exists():
         return False
-    return all(f.stat().st_size == PLACEHOLDER_CHECKPOINT_SIZE for f in model_files)
+    try:
+        with safe_open(str(path), framework="pt") as f:
+            f.keys()
+        return True
+    except Exception:
+        return False
 
 
 def list_checkpoints() -> list[dict]:
@@ -54,14 +74,18 @@ def list_checkpoints() -> list[dict]:
     if FIELD_TRANSLATION_WEIGHTS_DIR.exists():
         for entry in sorted(FIELD_TRANSLATION_WEIGHTS_DIR.iterdir()):
             if (entry / "model_best.safetensors").exists():
-                checkpoints.append({"name": entry.name, "placeholder": is_placeholder(entry)})
+                checkpoints.append({"name": entry.name, "placeholder": not _checkpoint_parses(entry)})
     return checkpoints
 
 
 def load_model(checkpoint_name: str) -> tuple[FieldConditionedAttentionUNet, bool]:
     """Load (and cache) a model for the given checkpoint name.
 
-    Returns (model, is_placeholder).
+    Builds the encoder architecture the checkpoint was actually trained with
+    (see CHECKPOINT_ENCODER). Returns (model, loaded_ok), where loaded_ok
+    reflects whether load_state_dict genuinely succeeded for THIS checkpoint —
+    not a filesize heuristic — so callers can report an accurate status
+    instead of a silent 200 with a wrong "trained" label.
     """
     checkpoint_dir = FIELD_TRANSLATION_WEIGHTS_DIR / checkpoint_name
     if not checkpoint_dir.exists():
@@ -69,24 +93,24 @@ def load_model(checkpoint_name: str) -> tuple[FieldConditionedAttentionUNet, boo
 
     with _lock:
         if checkpoint_name in _model_cache:
-            return _model_cache[checkpoint_name], is_placeholder(checkpoint_dir)
+            return _model_cache[checkpoint_name]
 
-        model = FieldConditionedAttentionUNet(pretrained_encoder="none", freeze_encoder=False).to(_device)
+        encoder = CHECKPOINT_ENCODER.get(checkpoint_name, "none")
+        model = FieldConditionedAttentionUNet(pretrained_encoder=encoder, freeze_encoder=False).to(_device)
         model.eval()
 
-        # Placeholder checkpoints are dummy 2MB files, not valid safetensors —
-        # fall back to random initialization rather than failing the request,
-        # matching the original app.py's try/except around this same load.
+        loaded_ok = False
         safetensors_path = checkpoint_dir / "model_best.safetensors"
         if safetensors_path.exists():
             try:
                 state = load_file(str(safetensors_path))
                 model.load_state_dict(state)
+                loaded_ok = True
             except Exception as exc:
                 print(f"[field_translation] Could not load checkpoint '{checkpoint_name}' ({exc}); using random init")
 
-        _model_cache[checkpoint_name] = model
-        return model, is_placeholder(checkpoint_dir)
+        _model_cache[checkpoint_name] = (model, loaded_ok)
+        return model, loaded_ok
 
 
 def generate_synthetic_brain_slice() -> np.ndarray:
@@ -140,7 +164,7 @@ def translate_slice(
     helper but never calls it, since there's no paired ground-truth target
     for a single translated slice).
     """
-    model, placeholder = load_model(checkpoint_name)
+    model, loaded_ok = load_model(checkpoint_name)
 
     img_normalized = normalize_minmax(slice_2d.astype(np.float32))
 
@@ -170,5 +194,5 @@ def translate_slice(
         "output": pred_np,
         "diff": diff,
         "stats": stats,
-        "checkpoint_status": "placeholder" if placeholder else "trained",
+        "checkpoint_status": "trained" if loaded_ok else "placeholder",
     }

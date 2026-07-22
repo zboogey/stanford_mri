@@ -21,9 +21,10 @@ router = APIRouter(prefix="/api/field-translation", tags=["field-translation"])
 def list_checkpoints():
     """List field-translation checkpoints bundled with the service.
 
-    All checkpoints currently ship as untrained 2MB placeholder files
-    (`placeholder: true`) — inference will run with randomly-initialized
-    weights until real trained weights are dropped in.
+    `placeholder: true` means the checkpoint file failed to parse (e.g.
+    corrupted/truncated in transfer) and inference for it falls back to
+    randomly-initialized weights — see `checkpoint_status` on `/translate`
+    for the authoritative per-request outcome.
     """
     return service.list_checkpoints()
 

@@ -23,7 +23,7 @@ class TranslateRequest(BaseModel):
     slice_index: int = Field(0, ge=0, description="Axial slice index to translate")
     field_in: FieldStrength = Field(0, description="Source field: 0=3T, 1=7T, 2=11.7T")
     field_out: FieldStrength = Field(1, description="Target field: 0=3T, 1=7T, 2=11.7T")
-    checkpoint: str = Field("joint_norm", description="Checkpoint directory name, see GET /checkpoints")
+    checkpoint: str = Field("enhancement", description="Checkpoint directory name, see GET /checkpoints")
 
 
 class TranslationStats(BaseModel):

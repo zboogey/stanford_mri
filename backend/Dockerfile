@@ -7,8 +7,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir torch==2.3.1 --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --no-cache-dir -r requirements.txt
+# Single resolution pass with the CPU wheel index first: torch/torchvision are
+# pinned in requirements.txt, so nothing here can silently re-resolve them to
+# a CUDA-bundled build from the default PyPI index.
+RUN pip install --no-cache-dir \
+    --index-url https://download.pytorch.org/whl/cpu \
+    --extra-index-url https://pypi.org/simple \
+    -r requirements.txt
 
 COPY app ./app
 COPY weights ./weights

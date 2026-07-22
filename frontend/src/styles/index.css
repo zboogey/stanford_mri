@@ -288,14 +288,6 @@ p.subtitle {
   box-shadow: var(--shadow);
 }
 
-.controls-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: flex-end;
-  margin-bottom: 8px;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -352,17 +344,6 @@ button:hover:not(:disabled) {
 button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-button.secondary {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-}
-
-button.secondary:hover:not(:disabled) {
-  background: var(--surface-alt);
-  filter: none;
 }
 
 /* ── Segmented control ──────────────────────────────────── */
@@ -819,12 +800,6 @@ button .spinner {
   flex-wrap: wrap;
 }
 
-.sample-row {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-}
 
 /* ── Field-strength scale (decorative) ──────────────────── */
 

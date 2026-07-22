@@ -17,7 +17,7 @@ const FIELD_OPTIONS = [
 export function FieldTranslation() {
   const [mode, setMode] = useState<"demo" | "upload">("demo");
   const [checkpoints, setCheckpoints] = useState<CheckpointInfo[]>([]);
-  const [checkpoint, setCheckpoint] = useState("joint_norm");
+  const [checkpoint, setCheckpoint] = useState("enhancement");
   const [volume, setVolume] = useState<VolumeInfo | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [sliceIndex, setSliceIndex] = useState(0);

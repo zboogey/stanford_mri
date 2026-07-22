@@ -19,9 +19,4 @@ BRATS_SAMPLE_DIR = SAMPLE_DATA_DIR / "brats"
 # slice-change or segmentation call. Cleared on process restart.
 VOLUME_TTL_SECONDS = int(os.environ.get("VOLUME_TTL_SECONDS", 30 * 60))
 
-# All shipped field-translation checkpoints are exactly this size (2,097,152 bytes) —
-# they are untrained placeholder files. Matches the detection logic in the
-# original 3T-11T-1/app.py.
-PLACEHOLDER_CHECKPOINT_SIZE = 2 * 1024 * 1024
-
 DEVICE = os.environ.get("MRI_TOOLKIT_DEVICE", "cpu")

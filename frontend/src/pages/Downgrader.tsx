@@ -180,7 +180,7 @@ export function Downgrader() {
           <span className="status-bar__label">Loaded</span>
           <span className="status-bar__filename">
             <FolderIcon />
-            {activeFilename}
+            {activeFilename || "No file selected"}
           </span>
           <button onClick={run} disabled={!canRun || loading}>
             {loading ? <span className="spinner" /> : null}

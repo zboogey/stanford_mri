@@ -24,6 +24,11 @@ export function TumorSegmentation() {
   const [loadingSlice, setLoadingSlice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scoresOpen, setScoresOpen] = useState(true);
+  // Bumped once /segment finishes, to re-fetch the slice the user is
+  // currently viewing (not whatever slice was active when Run was clicked —
+  // segmentation can take minutes, during which the user may have scrubbed
+  // to a different slice).
+  const [segmentedVolumeId, setSegmentedVolumeId] = useState<string | null>(null);
 
   const canRun = mode === "sample" || !!(files.flair && files.t1ce && files.t1 && files.t2);
 
@@ -39,12 +44,13 @@ export function TumorSegmentation() {
     }, 150);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [volume, sliceIndex]);
+  }, [volume, sliceIndex, segmentedVolumeId]);
 
   const run = async () => {
     setLoading(true);
     setError(null);
     setVoxelCounts(null);
+    setSegmentedVolumeId(null);
     try {
       const info =
         mode === "sample"
@@ -56,15 +62,12 @@ export function TumorSegmentation() {
               t2: files.t2!,
               seg: files.seg,
             });
-      const midSlice = Math.floor(info.num_slices / 2);
       setVolume(info);
-      setSliceIndex(midSlice);
+      setSliceIndex(Math.floor(info.num_slices / 2));
 
       const seg = await tumorSegApi.segment(info.volume_id);
       setVoxelCounts(seg.voxel_counts);
-
-      const slice = await tumorSegApi.getSlice(info.volume_id, midSlice);
-      setSliceData(slice);
+      setSegmentedVolumeId(info.volume_id);
     } catch (err) {
       setError((err as Error).message);
     } finally {

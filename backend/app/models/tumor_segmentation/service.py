@@ -10,6 +10,7 @@ never actually used, only the "image" tensor was fed to the model). Here the
 ground-truth file is optional, since a segmentation tool should be able to
 run on new, unlabeled scans.
 """
+import inspect
 import logging
 import threading
 from functools import partial
@@ -42,7 +43,14 @@ def _load_model() -> SwinUNETR:
             logger.error("SwinUNETR checkpoint missing at %s", SWIN_UNETR_CHECKPOINT)
             raise FileNotFoundError("Model checkpoint not available on server")
 
-        model = SwinUNETR(
+        # requirements.txt allows "monai>=1.5,<2" — a range, not an exact
+        # pin — and img_size's presence on SwinUNETR.__init__ differs across
+        # point releases within that range: some still require it (raising
+        # "missing a required argument: 'img_size'" if omitted), others
+        # removed it outright (raising "unexpected keyword argument" if
+        # passed). Detect what the installed version actually wants instead
+        # of hardcoding either way and breaking on the other.
+        swin_kwargs = dict(
             in_channels=4,
             out_channels=3,
             feature_size=48,
@@ -50,7 +58,11 @@ def _load_model() -> SwinUNETR:
             attn_drop_rate=0.0,
             dropout_path_rate=0.0,
             use_checkpoint=True,
-        ).to(_device)
+        )
+        if "img_size" in inspect.signature(SwinUNETR.__init__).parameters:
+            swin_kwargs["img_size"] = ROI
+
+        model = SwinUNETR(**swin_kwargs).to(_device)
         state = torch.load(SWIN_UNETR_CHECKPOINT, map_location=_device, weights_only=False)
         model.load_state_dict(state["state_dict"])
         model.eval()

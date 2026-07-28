@@ -274,6 +274,12 @@ export function FieldTranslation() {
               </div>
             )}
           </div>
+
+          <div className="button-row" style={{ marginTop: 16 }}>
+            <a href={`data:image/png;base64,${result.output_png}`} download="translated_slice.png">
+              <button>Download Result</button>
+            </a>
+          </div>
         </div>
       )}
     </div>

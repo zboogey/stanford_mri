@@ -1,10 +1,14 @@
 import logging
+import uuid
 from typing import Optional
 
 import nibabel as nib
 import numpy as np
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
+from app.core.config import TMP_DIR
 from app.models.tumor_segmentation import service
 from app.schemas.tumor_segmentation import (
     SampleRequest,
@@ -51,6 +55,7 @@ def _build_volume_entry(flair_path, t1ce_path, t1_path, t2_path, seg_path) -> di
         "image_tensor": image_tensor,
         "t1ce_raw": t1ce_raw,
         "label_raw": label_raw,
+        "affine": reference.affine,
         "pred": None,
         "voxel_counts": None,
     }
@@ -185,3 +190,26 @@ def get_slice_view(volume_id: str, index: int):
     pred_png = label_array_to_png_base64(entry["pred"][:, :, index]) if entry["pred"] is not None else None
 
     return SliceResponse(t1ce_png=t1ce_png, label_png=label_png, pred_png=pred_png)
+
+
+@router.get("/download", summary="Download the predicted segmentation mask (.nii.gz)")
+def download_mask(volume_id: str):
+    entry = volume_store.get(volume_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Volume not found or expired, re-upload it")
+    if entry["pred"] is None:
+        raise HTTPException(status_code=400, detail="Run segmentation first")
+
+    # Built fresh from the in-memory prediction on every request (cheap —
+    # unlike downgrader's resample, there's no expensive work to redo), so
+    # unlinking the temp file right after serving is safe: nothing shared
+    # gets consumed, repeat downloads just rebuild it again.
+    mask_image = nib.Nifti1Image(entry["pred"], affine=entry["affine"])
+    out_path = TMP_DIR / f"{uuid.uuid4().hex}.nii.gz"
+    nib.save(mask_image, str(out_path))
+    return FileResponse(
+        path=out_path,
+        filename="segmentation_mask.nii.gz",
+        media_type="application/gzip",
+        background=BackgroundTask(out_path.unlink, missing_ok=True),
+    )

@@ -114,6 +114,9 @@ export const tumorSegApi = {
 
   getSlice: (volume_id: string, index: number) =>
     request<SliceResponse>(`/api/tumor-segmentation/slice?volume_id=${encodeURIComponent(volume_id)}&index=${index}`),
+
+  downloadMaskUrl: (volume_id: string) =>
+    `${API_URL}/api/tumor-segmentation/download?volume_id=${encodeURIComponent(volume_id)}`,
 };
 
 // ───────────────────────────── Downgrader ─────────────────────────────

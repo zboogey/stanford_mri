@@ -289,6 +289,14 @@ export function TumorSegmentation() {
               )}
             </div>
           )}
+
+          {segmentedVolumeId && (
+            <div className="button-row" style={{ marginTop: 16 }}>
+              <a href={tumorSegApi.downloadMaskUrl(segmentedVolumeId)}>
+                <button>Download Mask</button>
+              </a>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -32,6 +32,18 @@ export function TumorSegmentation() {
 
   const canRun = mode === "sample" || !!(files.flair && files.t1ce && files.t1 && files.t2);
 
+  // The result panel's captions (sample case id, slices, voxel counts) must
+  // never be shown alongside images that were generated for a *different*
+  // form state — so any change to what a future Run would actually submit
+  // clears the previous result rather than leaving a stale panel visible
+  // under a caption that no longer matches it.
+  const resetResult = () => {
+    setVolume(null);
+    setVoxelCounts(null);
+    setSliceData(null);
+    setSegmentedVolumeId(null);
+  };
+
   useEffect(() => {
     if (!volume) return;
     setLoadingSlice(true);
@@ -97,16 +109,20 @@ export function TumorSegmentation() {
         value={mode}
         onChange={(v) => {
           setMode(v as "sample" | "upload");
-          setVolume(null);
-          setVoxelCounts(null);
-          setSliceData(null);
+          resetResult();
         }}
       />
 
       <div className="panel" style={{ marginTop: 16 }}>
         {mode === "sample" ? (
           <div className="preset-select">
-            <select value={sampleCase} onChange={(e) => setSampleCase(e.target.value as "01111" | "01619")}>
+            <select
+              value={sampleCase}
+              onChange={(e) => {
+                setSampleCase(e.target.value as "01111" | "01619");
+                resetResult();
+              }}
+            >
               {SAMPLE_CASES.map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
@@ -117,15 +133,54 @@ export function TumorSegmentation() {
           </div>
         ) : (
           <div className="dropzone-grid" style={{ marginBottom: 18 }}>
-            <FileDropzone compact label="FLAIR" accept=".nii,.gz" onFile={(f) => setFiles((p) => ({ ...p, flair: f }))} fileName={files.flair?.name} />
-            <FileDropzone compact label="T1ce" accept=".nii,.gz" onFile={(f) => setFiles((p) => ({ ...p, t1ce: f }))} fileName={files.t1ce?.name} />
-            <FileDropzone compact label="T1" accept=".nii,.gz" onFile={(f) => setFiles((p) => ({ ...p, t1: f }))} fileName={files.t1?.name} />
-            <FileDropzone compact label="T2" accept=".nii,.gz" onFile={(f) => setFiles((p) => ({ ...p, t2: f }))} fileName={files.t2?.name} />
+            <FileDropzone
+              compact
+              label="FLAIR"
+              accept=".nii,.gz"
+              onFile={(f) => {
+                setFiles((p) => ({ ...p, flair: f }));
+                resetResult();
+              }}
+              fileName={files.flair?.name}
+            />
+            <FileDropzone
+              compact
+              label="T1ce"
+              accept=".nii,.gz"
+              onFile={(f) => {
+                setFiles((p) => ({ ...p, t1ce: f }));
+                resetResult();
+              }}
+              fileName={files.t1ce?.name}
+            />
+            <FileDropzone
+              compact
+              label="T1"
+              accept=".nii,.gz"
+              onFile={(f) => {
+                setFiles((p) => ({ ...p, t1: f }));
+                resetResult();
+              }}
+              fileName={files.t1?.name}
+            />
+            <FileDropzone
+              compact
+              label="T2"
+              accept=".nii,.gz"
+              onFile={(f) => {
+                setFiles((p) => ({ ...p, t2: f }));
+                resetResult();
+              }}
+              fileName={files.t2?.name}
+            />
             <FileDropzone
               compact
               label="Ground truth (optional)"
               accept=".nii,.gz"
-              onFile={(f) => setFiles((p) => ({ ...p, seg: f }))}
+              onFile={(f) => {
+                setFiles((p) => ({ ...p, seg: f }));
+                resetResult();
+              }}
               fileName={files.seg?.name}
             />
           </div>

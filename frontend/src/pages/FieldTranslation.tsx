@@ -162,16 +162,36 @@ export function FieldTranslation() {
 
         <div className="field" style={{ marginBottom: 18 }}>
           <label>Source field</label>
-          <PillGroup options={FIELD_OPTIONS} value={String(fieldIn)} onChange={(v) => setFieldIn(Number(v))} />
+          <PillGroup
+            options={FIELD_OPTIONS}
+            value={String(fieldIn)}
+            onChange={(v) => {
+              setFieldIn(Number(v));
+              setResult(null);
+            }}
+          />
         </div>
 
         <div className="field" style={{ marginBottom: 18 }}>
           <label>Target field</label>
-          <PillGroup options={FIELD_OPTIONS} value={String(fieldOut)} onChange={(v) => setFieldOut(Number(v))} />
+          <PillGroup
+            options={FIELD_OPTIONS}
+            value={String(fieldOut)}
+            onChange={(v) => {
+              setFieldOut(Number(v));
+              setResult(null);
+            }}
+          />
         </div>
 
         <div className="preset-select" style={{ marginBottom: 4 }}>
-          <select value={checkpoint} onChange={(e) => setCheckpoint(e.target.value)}>
+          <select
+            value={checkpoint}
+            onChange={(e) => {
+              setCheckpoint(e.target.value);
+              setResult(null);
+            }}
+          >
             {checkpoints.map((c) => (
               <option key={c.name} value={c.name}>
                 {c.name} {c.placeholder ? "(placeholder)" : ""}

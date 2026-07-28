@@ -10,6 +10,7 @@ never actually used, only the "image" tensor was fed to the model). Here the
 ground-truth file is optional, since a segmentation tool should be able to
 run on new, unlabeled scans.
 """
+import logging
 import threading
 from functools import partial
 from pathlib import Path
@@ -25,6 +26,8 @@ from app.core.config import BRATS_SAMPLE_DIR, DEVICE, SWIN_UNETR_CHECKPOINT
 
 ROI = (128, 128, 128)
 
+logger = logging.getLogger(__name__)
+
 _device = torch.device(DEVICE)
 _lock = threading.Lock()
 _model: Optional[SwinUNETR] = None
@@ -36,7 +39,8 @@ def _load_model() -> SwinUNETR:
         if _model is not None:
             return _model
         if not SWIN_UNETR_CHECKPOINT.exists():
-            raise FileNotFoundError(f"Checkpoint not found: {SWIN_UNETR_CHECKPOINT}")
+            logger.error("SwinUNETR checkpoint missing at %s", SWIN_UNETR_CHECKPOINT)
+            raise FileNotFoundError("Model checkpoint not available on server")
 
         model = SwinUNETR(
             in_channels=4,

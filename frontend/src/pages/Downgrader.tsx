@@ -173,7 +173,14 @@ export function Downgrader() {
 
         <div className="field" style={{ marginBottom: 4 }}>
           <label>Output Quality</label>
-          <PillGroup options={QUALITY_OPTIONS} value={quality} onChange={setQuality} />
+          <PillGroup
+            options={QUALITY_OPTIONS}
+            value={quality}
+            onChange={(v) => {
+              setQuality(v);
+              setResult(null);
+            }}
+          />
         </div>
 
         <div className="status-bar">

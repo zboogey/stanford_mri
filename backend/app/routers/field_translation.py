@@ -10,6 +10,7 @@ from app.schemas.field_translation import (
     TranslationStats,
     VolumeInfo,
 )
+from app.utils.errors import log_and_sanitize
 from app.utils.nifti import array_to_png_base64, get_slice, load_nifti, num_slices
 from app.utils.uploads import UploadTooLargeError, nifti_suffix, save_upload_to_tmp
 from app.utils.volume_store import StoreCapacityError, volume_store
@@ -38,7 +39,10 @@ def upload_volume(file: UploadFile = File(...)):
     except UploadTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read NIfTI file: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=log_and_sanitize(exc, "Could not read NIfTI file: invalid or corrupted file"),
+        ) from exc
     finally:
         if "path" in locals():
             path.unlink(missing_ok=True)

@@ -1,3 +1,4 @@
+import logging
 from typing import Optional
 
 import nibabel as nib
@@ -13,29 +14,35 @@ from app.schemas.tumor_segmentation import (
     VolumeInfo,
     VoxelCounts,
 )
+from app.utils.errors import ValidationError, log_and_sanitize
 from app.utils.nifti import array_to_png_base64, label_array_to_png_base64, validate_nifti_size
 from app.utils.uploads import UploadTooLargeError, nifti_suffix, save_upload_to_tmp
 from app.utils.volume_store import StoreCapacityError, volume_store
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tumor-segmentation", tags=["tumor-segmentation"])
 
 
 def _build_volume_entry(flair_path, t1ce_path, t1_path, t2_path, seg_path) -> dict:
+    # mmap=False: get_fdata() below must return real owned arrays, not
+    # memmaps into these files — the caller unlinks them right after this
+    # returns, and the entry's arrays are kept in volume_store long after.
     paths = {"flair": flair_path, "t1ce": t1ce_path, "t1": t1_path, "t2": t2_path}
-    images = {name: nib.load(str(path)) for name, path in paths.items()}
+    images = {name: nib.load(str(path), mmap=False) for name, path in paths.items()}
     for image in images.values():
         validate_nifti_size(image)
     reference = images["t1ce"]
     if len(reference.shape) != 3:
-        raise ValueError("All BraTS modalities must be 3D NIfTI volumes")
+        raise ValidationError("All BraTS modalities must be 3D NIfTI volumes")
     for name, image in images.items():
         if len(image.shape) != 3 or image.shape != reference.shape or not np.allclose(image.affine, reference.affine):
-            raise ValueError(f"{name} must match T1ce shape and affine")
+            raise ValidationError(f"{name} must match T1ce shape and affine")
     if seg_path:
-        label_image = nib.load(str(seg_path))
+        label_image = nib.load(str(seg_path), mmap=False)
         validate_nifti_size(label_image)
         if len(label_image.shape) != 3 or label_image.shape != reference.shape or not np.allclose(label_image.affine, reference.affine):
-            raise ValueError("seg must match T1ce shape and affine")
+            raise ValidationError("seg must match T1ce shape and affine")
 
     image_tensor = service.preprocess_image(flair_path, t1ce_path, t1_path, t2_path)
     t1ce_raw = reference.get_fdata(dtype=np.float32)
@@ -69,12 +76,23 @@ def upload_volume(
         entry = _build_volume_entry(paths["flair"], paths["t1ce"], paths["t1"], paths["t2"], paths["seg"])
     except UploadTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read NIfTI files: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=log_and_sanitize(exc, "Could not read NIfTI files: invalid or corrupted file"),
+        ) from exc
     finally:
+        # Each temp file is cleaned up independently — one failing unlink
+        # (e.g. a still-open handle on some filesystems) must not skip the
+        # rest and strand them in TMP_DIR.
         for p in paths.values():
             if p:
-                p.unlink(missing_ok=True)
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    logger.exception("Failed to remove temp upload %s", p)
 
     try:
         volume_id = volume_store.put(entry)
@@ -90,8 +108,13 @@ def load_sample(req: SampleRequest):
         entry = _build_volume_entry(paths["flair"], paths["t1ce"], paths["t1"], paths["t2"], paths["seg"])
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read bundled NIfTI files: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=log_and_sanitize(exc, "Could not read bundled NIfTI files: invalid or corrupted file"),
+        ) from exc
 
     try:
         volume_id = volume_store.put(entry)
@@ -109,6 +132,17 @@ def segment(req: SegmentRequest):
     entry = volume_store.get(req.volume_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Volume not found or expired, re-upload it")
+
+    # Fail fast if the prediction alone could never fit the cache, instead
+    # of discovering that only after several minutes of CPU inference: the
+    # label map is int8 at the same voxel count as t1ce_raw (float32), i.e.
+    # 1 byte/voxel.
+    estimated_pred_bytes = int(entry["t1ce_raw"].size)
+    if volume_store.max_bytes is not None and estimated_pred_bytes > volume_store.max_bytes:
+        raise HTTPException(
+            status_code=507,
+            detail="Segmentation result would exceed the in-memory volume cache limit on its own",
+        )
 
     try:
         result = service.segment(entry["image_tensor"])

@@ -42,19 +42,22 @@ class VolumeStore:
         self._on_evict = on_evict
         self._size_estimator = size_estimator or _estimate_size
 
+    @property
+    def max_bytes(self) -> Optional[int]:
+        return self._max_bytes
+
     def put(self, data: Any, key: Optional[str] = None) -> str:
         key = key or uuid.uuid4().hex
         size_bytes = self._size_estimator(data)
-        expired = []
+        expired: list[Any] = []
+        evicted: list[Any] = []
         try:
             with self._lock:
                 expired = self._sweep_locked()
-                self._ensure_capacity_locked(size_bytes)
+                evicted = self._ensure_capacity_locked(size_bytes, exclude_key=key)
                 self._store[key] = _Entry(data=data, size_bytes=size_bytes)
-        except Exception:
-            self._cleanup(expired)
-            raise
-        self._cleanup(expired)
+        finally:
+            self._cleanup(expired + evicted)
         return key
 
     def get(self, key: str) -> Any:
@@ -66,21 +69,21 @@ class VolumeStore:
 
     def update(self, key: str, data: Any) -> bool:
         size_bytes = self._size_estimator(data)
-        expired = []
+        expired: list[Any] = []
+        evicted: list[Any] = []
+        updated = False
         try:
             with self._lock:
                 expired = self._sweep_locked()
                 previous = self._store.get(key)
-                if previous is None:
-                    updated = False
-                else:
-                    self._ensure_capacity_locked(size_bytes, replacing=previous.size_bytes)
+                if previous is not None:
+                    evicted = self._ensure_capacity_locked(
+                        size_bytes, replacing=previous.size_bytes, exclude_key=key
+                    )
                     self._store[key] = _Entry(data=data, size_bytes=size_bytes)
                     updated = True
-        except Exception:
-            self._cleanup(expired)
-            raise
-        self._cleanup(expired)
+        finally:
+            self._cleanup(expired + evicted)
         return updated
 
     def purge_expired(self) -> None:
@@ -94,11 +97,36 @@ class VolumeStore:
         expired = [k for k, e in self._store.items() if now - e.created_at > self._ttl]
         return [self._store.pop(k).data for k in expired]
 
-    def _ensure_capacity_locked(self, size_bytes: int, replacing: int = 0) -> None:
+    def _ensure_capacity_locked(
+        self, size_bytes: int, replacing: int = 0, exclude_key: Optional[str] = None
+    ) -> list[Any]:
+        """Evict oldest-created entries (LRU-ish, by insertion time) until
+        `size_bytes` fits, rather than outright refusing the new item —
+        a cache that never frees space for new work just fails every
+        request for the rest of the TTL once it fills up once.
+
+        `exclude_key`/`replacing` describe the entry being written by this
+        same put()/update() call, so it's never evicted to make room for
+        itself. Returns the evicted entries' data for the caller to run
+        eviction cleanup (e.g. deleting a download's temp file) on.
+        """
         if self._max_bytes is None:
-            return
-        if size_bytes > self._max_bytes or self._current_size_locked() - replacing + size_bytes > self._max_bytes:
-            raise StoreCapacityError("In-memory volume cache is full; retry after existing volumes expire")
+            return []
+        if size_bytes > self._max_bytes:
+            raise StoreCapacityError(
+                f"A single item of {size_bytes} bytes exceeds the {self._max_bytes} byte store limit on its own"
+            )
+        evicted = []
+        while self._current_size_locked() - replacing + size_bytes > self._max_bytes:
+            candidates = [k for k in self._store if k != exclude_key]
+            if not candidates:
+                # Only our own (excluded) entry is left and it still doesn't
+                # fit — shouldn't happen given the single-item check above,
+                # but don't loop forever.
+                raise StoreCapacityError("In-memory volume cache is full; retry after existing volumes expire")
+            oldest_key = min(candidates, key=lambda k: self._store[k].created_at)
+            evicted.append(self._store.pop(oldest_key).data)
+        return evicted
 
     def _current_size_locked(self) -> int:
         return sum(entry.size_bytes for entry in self._store.values())

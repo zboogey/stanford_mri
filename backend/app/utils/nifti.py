@@ -21,8 +21,14 @@ def validate_nifti_size(image: nib.spatialimages.SpatialImage) -> None:
 
 
 def load_nifti(path) -> np.ndarray:
-    """Load a NIfTI file (.nii or .nii.gz) as a float32 array."""
-    image = nib.load(str(path))
+    """Load a NIfTI file (.nii or .nii.gz) as a float32 array.
+
+    mmap=False so get_fdata() returns a real owned array instead of a
+    memmap into the file — the caller unlinks the source temp file right
+    after this returns, and a live memmap would keep it open (breaking
+    that cleanup on some filesystems) or reading it after deletion.
+    """
+    image = nib.load(str(path), mmap=False)
     validate_nifti_size(image)
     return image.get_fdata(dtype=np.float32)
 

@@ -17,6 +17,7 @@ from skimage.metrics import peak_signal_noise_ratio as psnr
 from skimage.metrics import structural_similarity as ssim
 
 from app.core.config import MAX_SIMULATED_OUTPUT_BYTES
+from app.utils.errors import ValidationError
 
 VALID_MODALITIES = ["T1", "T2", "FLAIR", "DWI"]
 
@@ -101,7 +102,7 @@ def simulate(filepath: Path, modality: Optional[str], target_spacing: float = 1.
     restored_clipped = np.clip(restored_np, d_min, d_max)
     data_range = d_max - d_min
     if data_range <= np.finfo(np.float32).eps:
-        raise ValueError("Input NIfTI has constant intensity and cannot be scored")
+        raise ValidationError("Input NIfTI has constant intensity and cannot be scored")
 
     metrics = {
         "psnr": float(psnr(orig_np, restored_clipped, data_range=data_range)),

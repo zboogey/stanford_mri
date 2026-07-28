@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from app.core.config import MAX_SIMULATED_OUTPUT_BYTES, STANFORD_SAMPLE_DIR, TMP_DIR
 from app.models.downgrader import service
 from app.schemas.downgrader import SampleRequest, SimulateMetrics, SimulateResponse
+from app.utils.errors import ValidationError, log_and_sanitize
 from app.utils.nifti import array_to_png_base64, validate_nifti_size
 from app.utils.uploads import UploadTooLargeError, nifti_suffix, save_upload_to_tmp, strip_nifti_ext
 from app.utils.volume_store import StoreCapacityError, download_store
@@ -60,8 +61,13 @@ def simulate(
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except service.OutputTooLargeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not process NIfTI file: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=log_and_sanitize(exc, "Could not process NIfTI file: invalid or corrupted file"),
+        ) from exc
     finally:
         if "path" in locals():
             path.unlink(missing_ok=True)
@@ -84,8 +90,13 @@ def simulate_sample(req: SampleRequest):
         result = service.simulate(path, req.modality, req.target_spacing)
     except service.OutputTooLargeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Could not process NIfTI file: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=log_and_sanitize(exc, "Could not process NIfTI file: invalid or corrupted file"),
+        ) from exc
     try:
         return _finalize(result, strip_nifti_ext(path.name))
     except service.OutputTooLargeError as exc:

@@ -327,7 +327,7 @@ class FieldConditionedAttentionUNet(nn.Module):
                 for name, param in self.backbone.named_parameters():
                     if not any(k in name for k in ("film", "adapt", "norms")):
                         param.requires_grad_(False)
-                print(f"[encoder] Backbone frozen — only FiLM layers + adapters train. "
+                print("[encoder] Backbone frozen — only FiLM layers + adapters train. "
                       "Set freeze_encoder=False to fine-tune all weights.")
 
         # ── Decoder ────────────────────────────────────────────────────────
@@ -394,7 +394,7 @@ class FieldConditionedAttentionUNet(nn.Module):
             return None
         for p in self.backbone.parameters():
             p.requires_grad_(True)
-        print("[encoder] Unfrozen. Use separate LR group for backbone (lr_scale={lr_scale}).")
+        print(f"[encoder] Unfrozen. Use separate LR group for backbone (lr_scale={lr_scale}).")
         return lr_scale
 
     def trainable_params(self) -> int:

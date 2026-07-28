@@ -16,7 +16,13 @@ from skimage.metrics import normalized_root_mse as nrmse
 from skimage.metrics import peak_signal_noise_ratio as psnr
 from skimage.metrics import structural_similarity as ssim
 
+from app.core.config import MAX_SIMULATED_OUTPUT_BYTES
+
 VALID_MODALITIES = ["T1", "T2", "FLAIR", "DWI"]
+
+
+class OutputTooLargeError(ValueError):
+    """Raised before resampling would exceed the configured output-size limit."""
 
 
 def detect_by_filename(filename: str) -> Optional[str]:
@@ -71,6 +77,14 @@ def simulate(filepath: Path, modality: Optional[str], target_spacing: float = 1.
 
     orig_subject = tio.Subject(mri=tio.ScalarImage(str(filepath)), modality=final_modality)
 
+    image = orig_subject["mri"]
+    output_shape = np.ceil(np.asarray(image.spatial_shape) * np.asarray(image.spacing) / target_spacing).astype(int)
+    estimated_output_bytes = int(np.prod(output_shape, dtype=np.int64)) * image.data.shape[0] * np.dtype(np.float32).itemsize
+    if estimated_output_bytes > MAX_SIMULATED_OUTPUT_BYTES:
+        raise OutputTooLargeError(
+            f"Resampled output would exceed the {MAX_SIMULATED_OUTPUT_BYTES // (1024 * 1024)} MB limit"
+        )
+
     downgrader = MRIDowngrader(target_spacing=(target_spacing, target_spacing, target_spacing))
     simulated_subject = downgrader.downgrade_to_3t(orig_subject, final_modality)
 
@@ -86,6 +100,8 @@ def simulate(filepath: Path, modality: Optional[str], target_spacing: float = 1.
     d_min, d_max = float(orig_np.min()), float(orig_np.max())
     restored_clipped = np.clip(restored_np, d_min, d_max)
     data_range = d_max - d_min
+    if data_range <= np.finfo(np.float32).eps:
+        raise ValueError("Input NIfTI has constant intensity and cannot be scored")
 
     metrics = {
         "psnr": float(psnr(orig_np, restored_clipped, data_range=data_range)),

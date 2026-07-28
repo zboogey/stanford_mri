@@ -39,7 +39,6 @@ def _load_model() -> SwinUNETR:
             raise FileNotFoundError(f"Checkpoint not found: {SWIN_UNETR_CHECKPOINT}")
 
         model = SwinUNETR(
-            img_size=ROI,
             in_channels=4,
             out_channels=3,
             feature_size=48,

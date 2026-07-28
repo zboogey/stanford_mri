@@ -8,10 +8,23 @@ import matplotlib.pyplot as plt
 import nibabel as nib
 import numpy as np
 
+from app.core.config import MAX_DECODED_NIFTI_BYTES
+
+
+def validate_nifti_size(image: nib.spatialimages.SpatialImage) -> None:
+    """Reject a NIfTI whose float32 decoded array would exceed the memory limit."""
+    voxels = int(np.prod(image.shape, dtype=np.int64))
+    if voxels * np.dtype(np.float32).itemsize > MAX_DECODED_NIFTI_BYTES:
+        raise ValueError(
+            f"Decoded NIfTI exceeds the {MAX_DECODED_NIFTI_BYTES // (1024 * 1024)} MB limit"
+        )
+
 
 def load_nifti(path) -> np.ndarray:
     """Load a NIfTI file (.nii or .nii.gz) as a float32 array."""
-    return nib.load(str(path)).get_fdata(dtype=np.float32)
+    image = nib.load(str(path))
+    validate_nifti_size(image)
+    return image.get_fdata(dtype=np.float32)
 
 
 def num_slices(volume: np.ndarray) -> int:

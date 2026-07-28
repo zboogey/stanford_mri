@@ -1,5 +1,7 @@
 from typing import Optional
 
+import nibabel as nib
+import numpy as np
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from app.models.tumor_segmentation import service
@@ -11,17 +13,33 @@ from app.schemas.tumor_segmentation import (
     VolumeInfo,
     VoxelCounts,
 )
-from app.utils.nifti import array_to_png_base64, label_array_to_png_base64, load_nifti
-from app.utils.uploads import nifti_suffix, save_upload_to_tmp
-from app.utils.volume_store import volume_store
+from app.utils.nifti import array_to_png_base64, label_array_to_png_base64, validate_nifti_size
+from app.utils.uploads import UploadTooLargeError, nifti_suffix, save_upload_to_tmp
+from app.utils.volume_store import StoreCapacityError, volume_store
 
 router = APIRouter(prefix="/api/tumor-segmentation", tags=["tumor-segmentation"])
 
 
 def _build_volume_entry(flair_path, t1ce_path, t1_path, t2_path, seg_path) -> dict:
+    paths = {"flair": flair_path, "t1ce": t1ce_path, "t1": t1_path, "t2": t2_path}
+    images = {name: nib.load(str(path)) for name, path in paths.items()}
+    for image in images.values():
+        validate_nifti_size(image)
+    reference = images["t1ce"]
+    if len(reference.shape) != 3:
+        raise ValueError("All BraTS modalities must be 3D NIfTI volumes")
+    for name, image in images.items():
+        if len(image.shape) != 3 or image.shape != reference.shape or not np.allclose(image.affine, reference.affine):
+            raise ValueError(f"{name} must match T1ce shape and affine")
+    if seg_path:
+        label_image = nib.load(str(seg_path))
+        validate_nifti_size(label_image)
+        if len(label_image.shape) != 3 or label_image.shape != reference.shape or not np.allclose(label_image.affine, reference.affine):
+            raise ValueError("seg must match T1ce shape and affine")
+
     image_tensor = service.preprocess_image(flair_path, t1ce_path, t1_path, t2_path)
-    t1ce_raw = load_nifti(t1ce_path)
-    label_raw = load_nifti(seg_path) if seg_path else None
+    t1ce_raw = reference.get_fdata(dtype=np.float32)
+    label_raw = label_image.get_fdata(dtype=np.float32) if seg_path else None
     return {
         "image_tensor": image_tensor,
         "t1ce_raw": t1ce_raw,
@@ -32,7 +50,7 @@ def _build_volume_entry(flair_path, t1ce_path, t1_path, t2_path, seg_path) -> di
 
 
 @router.post("/volume", response_model=VolumeInfo, summary="Upload the 4 BraTS modalities")
-async def upload_volume(
+def upload_volume(
     flair: UploadFile = File(...),
     t1ce: UploadFile = File(...),
     t1: UploadFile = File(...),
@@ -49,6 +67,8 @@ async def upload_volume(
         paths["seg"] = save_upload_to_tmp(seg, nifti_suffix(seg.filename or "seg.nii.gz")) if seg else None
 
         entry = _build_volume_entry(paths["flair"], paths["t1ce"], paths["t1"], paths["t2"], paths["seg"])
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read NIfTI files: {exc}") from exc
     finally:
@@ -56,7 +76,10 @@ async def upload_volume(
             if p:
                 p.unlink(missing_ok=True)
 
-    volume_id = volume_store.put(entry)
+    try:
+        volume_id = volume_store.put(entry)
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     return VolumeInfo(volume_id=volume_id, shape=list(entry["t1ce_raw"].shape), num_slices=entry["t1ce_raw"].shape[-1])
 
 
@@ -67,8 +90,13 @@ def load_sample(req: SampleRequest):
         entry = _build_volume_entry(paths["flair"], paths["t1ce"], paths["t1"], paths["t2"], paths["seg"])
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read bundled NIfTI files: {exc}") from exc
 
-    volume_id = volume_store.put(entry)
+    try:
+        volume_id = volume_store.put(entry)
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     return VolumeInfo(volume_id=volume_id, shape=list(entry["t1ce_raw"].shape), num_slices=entry["t1ce_raw"].shape[-1])
 
 
@@ -87,9 +115,17 @@ def segment(req: SegmentRequest):
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    entry["pred"] = result["label_map"]
-    entry["voxel_counts"] = result["voxel_counts"]
-    volume_store.update(req.volume_id, entry)
+    updated_entry = {
+        **entry,
+        "pred": result["label_map"],
+        "voxel_counts": result["voxel_counts"],
+    }
+    try:
+        updated = volume_store.update(req.volume_id, updated_entry)
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Volume expired while segmentation was running, re-upload it")
 
     return SegmentResponse(
         volume_id=req.volume_id,

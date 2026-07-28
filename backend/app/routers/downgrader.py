@@ -1,15 +1,16 @@
 import uuid
 from typing import Optional
 
+import nibabel as nib
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from app.core.config import STANFORD_SAMPLE_DIR, TMP_DIR
+from app.core.config import MAX_SIMULATED_OUTPUT_BYTES, STANFORD_SAMPLE_DIR, TMP_DIR
 from app.models.downgrader import service
 from app.schemas.downgrader import SampleRequest, SimulateMetrics, SimulateResponse
-from app.utils.nifti import array_to_png_base64
-from app.utils.uploads import nifti_suffix, save_upload_to_tmp, strip_nifti_ext
-from app.utils.volume_store import download_store
+from app.utils.nifti import array_to_png_base64, validate_nifti_size
+from app.utils.uploads import UploadTooLargeError, nifti_suffix, save_upload_to_tmp, strip_nifti_ext
+from app.utils.volume_store import StoreCapacityError, download_store
 
 router = APIRouter(prefix="/api/downgrader", tags=["downgrader"])
 
@@ -22,8 +23,16 @@ SAMPLE_FILES = {
 def _finalize(result: dict, out_basename: str) -> SimulateResponse:
     out_filename = f"simulated_3T_{result['used_modality']}_{out_basename}.nii.gz"
     out_path = TMP_DIR / f"{uuid.uuid4().hex}.nii.gz"
-    result["simulated_subject"]["mri"].save(str(out_path))
-    download_id = download_store.put({"path": out_path, "filename": out_filename})
+    try:
+        result["simulated_subject"]["mri"].save(str(out_path))
+        if out_path.stat().st_size > MAX_SIMULATED_OUTPUT_BYTES:
+            raise service.OutputTooLargeError(
+                f"Saved output exceeds the {MAX_SIMULATED_OUTPUT_BYTES // (1024 * 1024)} MB limit"
+            )
+        download_id = download_store.put({"path": out_path, "filename": out_filename})
+    except Exception:
+        out_path.unlink(missing_ok=True)
+        raise
 
     z_mid = result["orig"].shape[-1] // 2
 
@@ -38,20 +47,31 @@ def _finalize(result: dict, out_basename: str) -> SimulateResponse:
 
 
 @router.post("/simulate", response_model=SimulateResponse, summary="Simulate a 3T-quality volume from a 7T/11.7T scan")
-async def simulate(
+def simulate(
     file: UploadFile = File(...),
     modality: Optional[str] = Form(None, description="Override auto-detected modality (T1/T2/FLAIR/DWI)"),
     target_spacing: float = Form(1.0, gt=0, le=3.0, description="Target isotropic voxel spacing in mm"),
 ):
-    path = save_upload_to_tmp(file, nifti_suffix(file.filename or "upload.nii"))
     try:
+        path = save_upload_to_tmp(file, nifti_suffix(file.filename or "upload.nii"))
+        validate_nifti_size(nib.load(str(path)))
         result = service.simulate(path, modality, target_spacing)
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except service.OutputTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not process NIfTI file: {exc}") from exc
     finally:
-        path.unlink(missing_ok=True)
+        if "path" in locals():
+            path.unlink(missing_ok=True)
 
-    return _finalize(result, strip_nifti_ext(file.filename or "volume"))
+    try:
+        return _finalize(result, strip_nifti_ext(file.filename or "volume"))
+    except service.OutputTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
 
 
 @router.post("/sample", response_model=SimulateResponse, summary="Simulate using a bundled Stanford sample volume")
@@ -60,8 +80,18 @@ def simulate_sample(req: SampleRequest):
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail=f"No bundled sample for field: {req.field}")
 
-    result = service.simulate(path, req.modality, req.target_spacing)
-    return _finalize(result, strip_nifti_ext(path.name))
+    try:
+        result = service.simulate(path, req.modality, req.target_spacing)
+    except service.OutputTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Could not process NIfTI file: {exc}") from exc
+    try:
+        return _finalize(result, strip_nifti_ext(path.name))
+    except service.OutputTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
 
 
 @router.get("/download/{download_id}", summary="Download the simulated .nii.gz result")

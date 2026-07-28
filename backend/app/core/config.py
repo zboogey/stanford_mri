@@ -18,5 +18,13 @@ BRATS_SAMPLE_DIR = SAMPLE_DATA_DIR / "brats"
 # Not a database — purely to avoid re-uploading large NIfTI files on every
 # slice-change or segmentation call. Cleared on process restart.
 VOLUME_TTL_SECONDS = int(os.environ.get("VOLUME_TTL_SECONDS", 30 * 60))
+# Expired entries are also swept periodically so downloadable files do not
+# remain on disk merely because no later request happens to touch the store.
+VOLUME_STORE_SWEEP_INTERVAL_SECONDS = int(os.environ.get("VOLUME_STORE_SWEEP_INTERVAL_SECONDS", 60))
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", 200 * 1024 * 1024))
+MAX_DECODED_NIFTI_BYTES = int(os.environ.get("MAX_DECODED_NIFTI_BYTES", 512 * 1024 * 1024))
+MAX_VOLUME_STORE_BYTES = int(os.environ.get("MAX_VOLUME_STORE_BYTES", 2 * 1024 * 1024 * 1024))
+MAX_SIMULATED_OUTPUT_BYTES = int(os.environ.get("MAX_SIMULATED_OUTPUT_BYTES", 512 * 1024 * 1024))
+MAX_DOWNLOAD_STORE_BYTES = int(os.environ.get("MAX_DOWNLOAD_STORE_BYTES", 2 * 1024 * 1024 * 1024))
 
 DEVICE = os.environ.get("MRI_TOOLKIT_DEVICE", "cpu")

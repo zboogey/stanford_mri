@@ -11,8 +11,8 @@ from app.schemas.field_translation import (
     VolumeInfo,
 )
 from app.utils.nifti import array_to_png_base64, get_slice, load_nifti, num_slices
-from app.utils.uploads import nifti_suffix, save_upload_to_tmp
-from app.utils.volume_store import volume_store
+from app.utils.uploads import UploadTooLargeError, nifti_suffix, save_upload_to_tmp
+from app.utils.volume_store import StoreCapacityError, volume_store
 
 router = APIRouter(prefix="/api/field-translation", tags=["field-translation"])
 
@@ -30,17 +30,26 @@ def list_checkpoints():
 
 
 @router.post("/volume", response_model=VolumeInfo, summary="Upload a NIfTI volume")
-async def upload_volume(file: UploadFile = File(...)):
+def upload_volume(file: UploadFile = File(...)):
     """Upload a `.nii`/`.nii.gz` volume. Returns a `volume_id` to use with `/translate`."""
-    path = save_upload_to_tmp(file, nifti_suffix(file.filename or "upload.nii"))
     try:
+        path = save_upload_to_tmp(file, nifti_suffix(file.filename or "upload.nii"))
         volume = load_nifti(path)
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read NIfTI file: {exc}") from exc
     finally:
-        path.unlink(missing_ok=True)
+        if "path" in locals():
+            path.unlink(missing_ok=True)
 
-    volume_id = volume_store.put(volume)
+    if volume.ndim not in (2, 3):
+        raise HTTPException(status_code=400, detail="Only 2D or 3D NIfTI volumes are supported")
+
+    try:
+        volume_id = volume_store.put(volume)
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     return VolumeInfo(volume_id=volume_id, shape=list(volume.shape), num_slices=num_slices(volume))
 
 
@@ -48,7 +57,10 @@ async def upload_volume(file: UploadFile = File(...)):
 def generate_demo_volume():
     """Generate the synthetic 256x256 brain phantom used for demoing without an upload."""
     volume = service.generate_synthetic_brain_slice()
-    volume_id = volume_store.put(volume)
+    try:
+        volume_id = volume_store.put(volume)
+    except StoreCapacityError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     return VolumeInfo(volume_id=volume_id, shape=list(volume.shape), num_slices=1)
 
 
